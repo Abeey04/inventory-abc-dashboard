@@ -1,0 +1,56 @@
+name: Process data & deploy dashboard
+
+# Runs whenever anything is pushed to main (for example a new raw Excel file in
+# data/raw/), or manually from the Actions tab.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Process raw Excel data
+        run: python pipeline/process.py
+
+      - name: Keep the processed workbook as a run artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Inventory_Analysis
+          path: site/data/Inventory_Analysis.xlsx
+
+      - uses: actions/configure-pages@v5
+
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

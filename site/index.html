@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Inventory ABC Dashboard</title>
+  <meta name="description" content="Inventory optimization and ABC analysis dashboard, generated automatically from a raw Excel file.">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='3' y='16' width='7' height='13' rx='2' fill='%232a78d6'/%3E%3Crect x='12.5' y='9' width='7' height='20' rx='2' fill='%23eb6834'/%3E%3Crect x='22' y='3' width='7' height='26' rx='2' fill='%231baf7a'/%3E%3C/svg%3E">
+  <script>
+    // Apply the saved theme before first paint (no flash).
+    try { const t = localStorage.getItem("inv-theme"); if (t === "light" || t === "dark") document.documentElement.dataset.theme = t; } catch (e) {}
+  </script>
+  <link rel="stylesheet" href="styles.css">
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js" defer></script>
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <header class="top">
+    <div class="wrap">
+      <div>
+        <h1>Inventory Optimization &amp; ABC Analysis</h1>
+        <p class="meta" id="meta">Loading data…</p>
+      </div>
+      <div class="actions">
+        <a class="btn primary" id="dl-xlsx" href="data/Inventory_Analysis.xlsx" download>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m0 0-4-4m4 4 4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
+          Processed Excel
+        </a>
+        <a class="btn" href="data/inventory.json" download>JSON</a>
+        <button class="btn" id="theme" type="button" aria-label="Toggle dark mode">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
+          <span>Theme</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <nav class="filters" aria-label="Filters">
+    <div class="wrap">
+      <div class="fgroup" role="group" aria-label="Category"><span class="flabel">Category</span><span id="f-cat"></span></div>
+      <div class="fgroup" role="group" aria-label="ABC class"><span class="flabel">Class</span><span id="f-cls"></span></div>
+      <div class="fgroup" role="group" aria-label="Status"><span class="flabel">Status</span><span id="f-st"></span></div>
+      <input class="search" id="f-q" type="search" placeholder="Search SKU or product" aria-label="Search SKU or product">
+      <span class="showing" id="showing"></span>
+      <button class="linkbtn" id="f-reset" type="button">Reset filters</button>
+    </div>
+  </nav>
+
+  <main>
+    <div class="wrap">
+      <div id="error"></div>
+
+      <section class="kpis" aria-label="Key figures">
+        <div class="tile hero"><p class="label">Total inventory value</p><div class="value" id="k-inv">–</div><div class="sub" id="k-inv-sub"></div></div>
+        <div class="tile"><p class="label">Total SKUs</p><div class="value" id="k-skus">–</div><div class="sub" id="k-skus-sub"></div></div>
+        <div class="tile"><p class="label">SKUs by ABC class</p><div class="classcounts" id="k-abc"></div><div class="sub">A = top 80% of consumption value</div></div>
+        <div class="tile"><p class="label">Annual consumption value</p><div class="value" id="k-acv">–</div><div class="sub">Annual demand × unit cost</div></div>
+        <div class="tile"><p class="label">Items to reorder</p><div class="value flag" id="k-reorder">–</div><div class="sub" id="k-reorder-sub"></div></div>
+        <div class="tile"><p class="label">Cash needed for reorders</p><div class="value" id="k-cash">–</div><div class="sub">Suggested order qty × unit cost</div></div>
+        <div class="tile"><p class="label">Avg inventory days</p><div class="value" id="k-days">–</div><div class="sub">Current stock ÷ daily demand</div></div>
+        <div class="tile"><p class="label">Excess stock value</p><div class="value" id="k-excess">–</div><div class="sub">Stock above safety stock + EOQ</div></div>
+      </section>
+
+      <div class="grid">
+        <section class="card">
+          <h2>ABC classification</h2>
+          <p class="desc">Share of SKUs vs share of value held by each class</p>
+          <div class="legend" id="lg-abc"></div>
+          <div id="c-abc"></div>
+        </section>
+
+        <section class="card">
+          <h2>Inventory value by ABC class</h2>
+          <p class="desc">Value of current stock on hand (current stock × unit cost)</p>
+          <div class="chartbox" style="height:260px"><canvas id="c-invcls" role="img" aria-label="Column chart of inventory value by ABC class"></canvas></div>
+        </section>
+
+        <section class="card">
+          <h2>Top 10 SKUs by annual consumption value</h2>
+          <p class="desc">The highest-value products to control closely</p>
+          <div class="legend" id="lg-top"></div>
+          <div class="chartbox" style="height:340px"><canvas id="c-top" role="img" aria-label="Bar chart of the top 10 SKUs by annual consumption value"></canvas></div>
+        </section>
+
+        <section class="card">
+          <h2>Inventory value vs annual demand</h2>
+          <p class="desc">High value with low demand (top-left) is cash sitting in the warehouse</p>
+          <div class="legend" id="lg-scatter"></div>
+          <div class="chartbox" style="height:320px"><canvas id="c-scatter" role="img" aria-label="Scatter chart of inventory value against annual demand by ABC class"></canvas></div>
+        </section>
+
+        <section class="card">
+          <h2>Reorder alert</h2>
+          <p class="desc">Bar = current stock, tick = reorder point. Order qty brings stock to reorder point + EOQ.</p>
+          <div class="alerts" id="c-alerts"></div>
+        </section>
+
+        <section class="card">
+          <h2>Recommendations</h2>
+          <p class="desc">Generated from the full dataset (not affected by filters)</p>
+          <ul class="recs" id="recs"></ul>
+        </section>
+
+        <section class="card full">
+          <h2>All products</h2>
+          <p class="desc">Every value from the charts above. Click a column header to sort.</p>
+          <div class="tablewrap"><table id="tbl"><thead></thead><tbody></tbody></table></div>
+        </section>
+
+        <section class="card">
+          <h2>Data quality checks</h2>
+          <p class="desc">Found while processing the raw Excel file</p>
+          <ul class="issues" id="issues"></ul>
+        </section>
+
+        <section class="card method">
+          <h2>How the numbers are calculated</h2>
+          <p class="desc">All metrics are recalculated from the raw input columns on every update</p>
+          <dl id="method"></dl>
+        </section>
+      </div>
+    </div>
+  </main>
+
+  <footer>
+    <div class="wrap">
+      Built automatically: raw Excel → Python pipeline → this dashboard, via GitHub Actions on every push.
+      Unit costs, demand, stock and order figures are modeled for analysis; product names and MRPs are as published. Not affiliated with any manufacturer.
+    </div>
+  </footer>
+
+  <div class="tip" id="tip" role="tooltip"></div>
+</body>
+</html>
