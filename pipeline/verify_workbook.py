@@ -52,8 +52,11 @@ def recalculate_copy(src: Path, work: Path) -> Path:
     (basic / "Module1.xba").write_text(MACRO, encoding="utf-8")
     if not (basic / "script.xlb").exists():
         (basic / "script.xlb").write_text(LIBRARY, encoding="utf-8")
+    # Give LibreOffice a copy with NO saved results (openpyxl keeps formulas but drops cached
+    # values), so every value it returns must come from its own calculation.
     copy = work / src.name
-    shutil.copyfile(src, copy)
+    stripped = openpyxl.load_workbook(src)
+    stripped.save(copy)
     before = copy.stat().st_mtime_ns
     subprocess.run(
         [soffice, "--headless", "--norestore", f"-env:UserInstallation={url}",
