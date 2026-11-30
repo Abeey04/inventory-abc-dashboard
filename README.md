@@ -78,8 +78,31 @@ buffer and overstock days.
   SKUs, reorder alert, inventory value vs demand), slicers (category, class, status, search), a sortable product
   table, auto-generated recommendations and data-quality checks. Supports light and dark mode.
 - **Processed workbook** `Inventory_Analysis.xlsx` with the sheets Raw Data, Calculations, ABC Analysis, Dashboard
-  (with charts), Recommendations and Data Quality. Download it from the dashboard header or from the Action run's
-  artifacts.
+  (with charts), Recommendations, Data Quality and Settings. Download it from the dashboard header or from the
+  Action run's artifacts.
+
+### The workbook is formula-driven
+
+Only **Raw Data** (the product inputs) and **Settings** (thresholds) hold typed-in values, shown in blue text.
+Everything else is a live Excel formula (about 2,500 of them), so editing an input in Excel updates every sheet:
+fix a SKU, change a stock level or move the A-class cut-off, and the Calculations, ABC classes, Dashboard KPIs,
+charts, reorder alert and recommendation sentences all recalculate.
+
+| Sheet | What the formulas do |
+|---|---|
+| Calculations | One row per Raw Data row: daily demand, consumption value, `RANK`, cumulative %, ABC class, EOQ (`SQRT`), safety stock and reorder point (`ROUNDUP`), status (`IF`), order qty, excess stock, and a data check |
+| ABC Analysis | Class summary (`COUNTIF`/`SUMIF`) and the ranked product list (`INDEX`/`MATCH` on rank) |
+| Dashboard | KPIs, class and category tables, top 10 and the reorder alert list (`INDEX`/`MATCH`), plus 3 charts |
+| Recommendations | Each sentence is built with `&` and `TEXT()` from the live numbers |
+| Data Quality | Live checks for duplicate SKUs, unexpected SKU lengths and invalid costs (`SUMPRODUCT`/`COUNTIF`) |
+
+Thresholds are named cells on the Settings sheet (`WorkingDays`, `CutoffA`, `CutoffB`, `WatchBuffer`,
+`OverstockDays`, `SkuLength`), so formulas read like `=ROUNDUP(D2*'Raw Data'!L2,0)` and `=… <= CutoffA`.
+Only standard functions are used, so the file works in any Excel version, LibreOffice and Google Sheets.
+
+Each formula is saved together with its current result, so the numbers show even in Excel's Protected View.
+On every push, the **verify-workbook** job recalculates the whole workbook with LibreOffice and checks that every
+formula gives exactly the saved result. The site only deploys if that check passes.
 
 ## Run locally
 
@@ -103,8 +126,9 @@ sheet had a few errors:
   every EOQ value in the sheet was too small.
 - *Safety Stock* was 0 for every SKU, so the reorder points were too low and fewer items showed as needing a
   reorder.
-- Two SKU codes were stored as numbers, and `11057AT76122` has an extra character (probably a typo for
-  `1057AT76122`). These are flagged in the data-quality panel.
+- Two SKU codes were stored as numbers. The pipeline converts them to text.
+- SKU `11057AT76122` (TruCare Interior Roller 920) had an extra leading `1`. It has been corrected to
+  `1057AT76122` in the raw data.
 
 ## Project structure
 
@@ -113,8 +137,9 @@ config.json                  settings (thresholds, input file)
 data/raw/inventory_raw.xlsx  raw input - replace this to update the dashboard
 pipeline/ingest.py           read + validate the Excel file (header matching, cleaning)
 pipeline/metrics.py          ABC analysis, EOQ, safety stock, ROP, status, recommendations
-pipeline/excel_report.py     processed Excel workbook
+pipeline/excel_report.py     processed Excel workbook (live formulas + saved results)
 pipeline/process.py          runs the steps above and writes site/data/
+pipeline/verify_workbook.py  recalculates the workbook with LibreOffice and checks every formula
 site/                        static dashboard (HTML/CSS/JS + Chart.js)
 .github/workflows/           GitHub Action: process data and deploy to Pages
 ```

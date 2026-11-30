@@ -31,7 +31,23 @@ def _r(x, nd=2):
     return None if x is None else round(x, nd)
 
 
+def xl_round(x: float) -> int:
+    """Excel ROUND(x, 0) for x >= 0: halves round up (Python's round() rounds half to even).
+    The value is first snapped to 9 decimals, like Excel's 15-significant-digit arithmetic."""
+    return math.floor(round(x, 9) + 0.5)
+
+
+def xl_roundup(x: float) -> int:
+    """Excel ROUNDUP(x, 0) for x >= 0."""
+    return math.ceil(round(x, 9))
+
+
 def compute(rows: list[dict], cfg: dict) -> list[dict]:
+    """Return one dict per product with every metric at full precision.
+
+    The arithmetic mirrors the formulas written into the Excel workbook cell for cell,
+    so the workbook's formulas and this Python code always give the same numbers
+    (checked in CI by pipeline/verify_workbook.py)."""
     days = cfg["working_days_per_year"]
     t_a = cfg["abc_thresholds"]["A"]
     t_b = cfg["abc_thresholds"]["B"]
@@ -43,11 +59,10 @@ def compute(rows: list[dict], cfg: dict) -> list[dict]:
         d, cost, stock = r["annual_demand"], r["unit_cost"], r["current_stock"]
         daily = d / days
         h = cost * r["holding_cost_pct"]
-        eoq = math.sqrt(2 * d * r["ordering_cost"] / h) if d > 0 and h > 0 else 0.0
-        ss = math.ceil(daily * r["safety_days"])
-        rop = math.ceil(daily * r["lead_time_days"]) + ss
-        eoq_u = round(eoq)
-        max_stock = ss + eoq_u
+        eoq = xl_round(math.sqrt(2 * d * r["ordering_cost"] / h)) if d > 0 and h > 0 else 0
+        ss = xl_roundup(daily * r["safety_days"])
+        rop = xl_roundup(daily * r["lead_time_days"]) + ss
+        max_stock = ss + eoq
         cover = stock / daily if daily > 0 else None
         turnover = d / stock if stock > 0 else None
 
@@ -55,47 +70,49 @@ def compute(rows: list[dict], cfg: dict) -> list[dict]:
             status = "Reorder now"
         elif d > 0 and stock <= rop * (1 + watch):
             status = "Watch"
-        elif d == 0 or (cover is not None and cover > over_days):
+        elif d == 0 or cover > over_days:
             status = "Overstock"
         else:
             status = "Healthy"
 
-        order_qty = math.ceil(rop + eoq_u - stock) if status == "Reorder now" else 0
+        order_qty = xl_roundup(rop + eoq - stock) if status == "Reorder now" else 0
         excess_units = max(0, stock - max_stock)
 
         items.append(
             {
                 "sku": r["sku"],
+                "source_row": r["row"],
                 "name": r["name"],
                 "category": r["category"] or "Uncategorised",
                 "supplier": r.get("supplier") or "",
-                "mrp": _r(r.get("mrp")),
-                "unit_cost": _r(cost),
-                "annual_demand": _r(d, 0),
-                "lead_time_days": _r(r["lead_time_days"], 1),
-                "current_stock": _r(stock, 0),
-                "ordering_cost": _r(r["ordering_cost"]),
-                "holding_cost_pct": _r(r["holding_cost_pct"], 4),
-                "safety_days": _r(r["safety_days"], 1),
-                "daily_demand": _r(daily),
-                "annual_consumption_value": _r(d * cost),
-                "inventory_value": _r(stock * cost),
-                "holding_cost_unit": _r(h),
-                "eoq": eoq_u,
+                "mrp": r.get("mrp"),
+                "unit_cost": cost,
+                "annual_demand": d,
+                "lead_time_days": r["lead_time_days"],
+                "current_stock": stock,
+                "ordering_cost": r["ordering_cost"],
+                "holding_cost_pct": r["holding_cost_pct"],
+                "safety_days": r["safety_days"],
+                "daily_demand": daily,
+                "annual_consumption_value": d * cost,
+                "inventory_value": stock * cost,
+                "holding_cost_unit": h,
+                "eoq": eoq,
                 "safety_stock": ss,
                 "reorder_point": rop,
                 "max_stock": max_stock,
-                "days_of_cover": _r(cover, 1),
-                "turnover": _r(turnover),
+                "days_of_cover": cover,
+                "turnover": turnover,
                 "status": status,
                 "order_qty": order_qty,
-                "order_value": _r(order_qty * cost),
-                "excess_units": _r(excess_units, 0),
-                "excess_value": _r(excess_units * cost),
+                "order_value": order_qty * cost,
+                "excess_units": excess_units,
+                "excess_value": excess_units * cost,
             }
         )
 
-    # ABC classification on annual consumption value
+    # ABC classification on annual consumption value. Ties keep the raw-file order,
+    # matching the workbook's RANK(...) + COUNTIF(...) - 1 tie-break.
     items.sort(key=lambda x: x["annual_consumption_value"], reverse=True)
     total = sum(x["annual_consumption_value"] for x in items) or 1.0
     running = 0.0
@@ -103,8 +120,8 @@ def compute(rows: list[dict], cfg: dict) -> list[dict]:
         running += x["annual_consumption_value"]
         cum = running / total
         x["rank"] = rank
-        x["pct_value"] = round(x["annual_consumption_value"] / total, 5)
-        x["cumulative_pct"] = round(cum, 5)
+        x["pct_value"] = x["annual_consumption_value"] / total
+        x["cumulative_pct"] = cum
         if rank == 1 or cum <= t_a + 1e-9:
             x["abc_class"] = "A"
         elif cum <= t_b + 1e-9:
@@ -112,6 +129,26 @@ def compute(rows: list[dict], cfg: dict) -> list[dict]:
         else:
             x["abc_class"] = "C"
     return items
+
+
+# Decimal places used when the items are written to inventory.json for the website.
+JSON_DECIMALS = {
+    "mrp": 2, "unit_cost": 2, "annual_demand": 2, "lead_time_days": 2, "current_stock": 2,
+    "ordering_cost": 2, "holding_cost_pct": 4, "safety_days": 2, "daily_demand": 2,
+    "annual_consumption_value": 2, "inventory_value": 2, "holding_cost_unit": 2,
+    "days_of_cover": 1, "turnover": 2, "order_value": 2, "excess_units": 2, "excess_value": 2,
+    "pct_value": 5, "cumulative_pct": 5,
+}
+
+
+def rounded_for_json(items: list[dict]) -> list[dict]:
+    out = []
+    for x in items:
+        y = {k: v for k, v in x.items() if k != "source_row"}
+        for key, nd in JSON_DECIMALS.items():
+            y[key] = _r(y.get(key), nd)
+        out.append(y)
+    return out
 
 
 def class_summary(items: list[dict]) -> list[dict]:

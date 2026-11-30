@@ -45,8 +45,32 @@ jobs:
         with:
           path: site
 
+  # Recalculates the workbook's Excel formulas with LibreOffice and checks that every
+  # formula gives the same result as the pipeline. The site only deploys if this passes.
+  verify-workbook:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install dependencies
+        run: |
+          pip install -r requirements.txt
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libreoffice-calc-nogui > /dev/null
+
+      - name: Process raw Excel data
+        run: python pipeline/process.py
+
+      - name: Verify every workbook formula with LibreOffice
+        run: python pipeline/verify_workbook.py site/data/Inventory_Analysis.xlsx
+
   deploy:
-    needs: build
+    needs: [build, verify-workbook]
     runs-on: ubuntu-latest
     environment:
       name: github-pages

@@ -22,7 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from excel_report import write_workbook  # noqa: E402
 from ingest import IngestError, read_raw  # noqa: E402
-from metrics import STATUS_ORDER, class_summary, compute, recommendations  # noqa: E402
+from metrics import STATUS_ORDER, class_summary, compute, recommendations, rounded_for_json  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -80,7 +80,7 @@ def main() -> int:
 
     out_dir.mkdir(parents=True, exist_ok=True)
     payload = {"meta": meta, "kpis": kpis, "abc_summary": summary, "recommendations": recs,
-               "issues": issues, "items": items}
+               "issues": issues, "items": rounded_for_json(items)}
     (out_dir / "inventory.json").write_text(json.dumps(payload, ensure_ascii=False, indent=1), encoding="utf-8")
     write_workbook(out_dir / "Inventory_Analysis.xlsx", items, summary, kpis, recs, issues, meta, cfg)
 
