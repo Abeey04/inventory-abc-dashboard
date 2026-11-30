@@ -114,7 +114,7 @@ def _status_rules(book: Book, ws, rng: str):
                                     "format": book.wb.add_format({"bg_color": color})})
 
 
-def write_workbook(path: Path, items, summary, kpis, recs, issues, meta, cfg):  # noqa: C901 - one sheet per block
+def write_workbook(path: Path, items, issues, meta, cfg):  # noqa: C901 - one sheet per block
     sym = cfg["currency_symbol"]
     path.parent.mkdir(parents=True, exist_ok=True)
     book = Book(path, sym)
@@ -243,7 +243,7 @@ def write_workbook(path: Path, items, summary, kpis, recs, issues, meta, cfg):  
             F())
     book.headers(ws, 3, 0, ["Class", "SKUs", "% of SKUs", "Annual Consumption Value", "% of Value", "Inventory Value",
                             "% of Inventory Value"])
-    tot = {"n": sum(c["skus"] for c in summary),
+    tot = {"n": n,
            "acv": sum(x["annual_consumption_value"] for x in items),
            "inv": sum(x["inventory_value"] for x in items)}
     for j, cls in enumerate("ABC"):

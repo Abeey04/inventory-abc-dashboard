@@ -1,13 +1,13 @@
-"""Check that every formula in the processed workbook really computes its saved result.
+"""Recalculate the workbook's Excel formulas with LibreOffice.
 
-    python pipeline/verify_workbook.py site/data/Inventory_Analysis.xlsx
+Used by process.py (the website's numbers come from this recalculation), and on its own
+to check a workbook:
 
-The workbook is written with each formula's result already filled in (computed in Python).
-This script recalculates a copy with LibreOffice and compares every formula cell:
-  - any Excel error (#NAME?, #VALUE!, #REF!, #DIV/0!, #N/A ...) fails the check
-  - any value that differs from the saved result fails the check
-It needs LibreOffice (`soffice`) on the PATH; the GitHub Action installs it.
-Exit code 0 = all formulas verified, 1 = problems found, 2 = could not run LibreOffice.
+    python pipeline/recalc.py data/Inventory_Analysis.xlsx
+
+LibreOffice gets a copy with the formulas but WITHOUT any saved results, so every value it
+returns comes from its own calculation. compare() then checks each formula's fresh result
+against the result saved in the workbook, and reports Excel errors (#NAME?, #REF! ...).
 """
 from __future__ import annotations
 
@@ -37,12 +37,19 @@ LIBRARY = """<?xml version="1.0" encoding="UTF-8"?>
 </library:library>"""
 
 ERRORS = ("#NAME?", "#VALUE!", "#REF!", "#DIV/0!", "#N/A", "#NUM!", "#NULL!", "Err:")
+WINDOWS_PATHS = [r"C:\Program Files\LibreOffice\program\soffice.exe",
+                 r"C:\Program Files (x86)\LibreOffice\program\soffice.exe"]
 
 
-def recalculate_copy(src: Path, work: Path) -> Path:
-    soffice = shutil.which("soffice") or shutil.which("libreoffice")
-    if not soffice:
-        raise RuntimeError("LibreOffice (soffice) is not installed or not on PATH")
+def find_soffice() -> str | None:
+    found = shutil.which("soffice") or shutil.which("libreoffice")
+    if found:
+        return found
+    return next((p for p in WINDOWS_PATHS if Path(p).exists()), None)
+
+
+def recalculate_copy(src: Path, work: Path, soffice: str) -> Path:
+    """Write a results-free copy of ``src`` into ``work``, let LibreOffice recalculate and save it."""
     profile = work / "profile"
     url = profile.as_uri()
     subprocess.run([soffice, "--headless", "--terminate_after_init", f"-env:UserInstallation={url}"],
@@ -52,11 +59,9 @@ def recalculate_copy(src: Path, work: Path) -> Path:
     (basic / "Module1.xba").write_text(MACRO, encoding="utf-8")
     if not (basic / "script.xlb").exists():
         (basic / "script.xlb").write_text(LIBRARY, encoding="utf-8")
-    # Give LibreOffice a copy with NO saved results (openpyxl keeps formulas but drops cached
-    # values), so every value it returns must come from its own calculation.
+
     copy = work / src.name
-    stripped = openpyxl.load_workbook(src)
-    stripped.save(copy)
+    openpyxl.load_workbook(src).save(copy)  # keeps formulas, drops saved results
     before = copy.stat().st_mtime_ns
     subprocess.run(
         [soffice, "--headless", "--norestore", f"-env:UserInstallation={url}",
@@ -72,11 +77,12 @@ def _norm(v):
     return "" if v is None else v
 
 
-def compare(original: Path, recalculated: Path) -> tuple[int, list[str]]:
+def compare(original: Path, recalculated: Path) -> tuple[int, list[str], list[str]]:
+    """Return (formulas checked, formula errors, saved-vs-fresh mismatches)."""
     formulas_wb = openpyxl.load_workbook(original)
     saved_wb = openpyxl.load_workbook(original, data_only=True)
     calc_wb = openpyxl.load_workbook(recalculated, data_only=True)
-    problems, checked = [], 0
+    errors, mismatches, checked = [], [], 0
     for ws in formulas_wb.worksheets:
         for row in ws.iter_rows():
             for cell in row:
@@ -87,15 +93,15 @@ def compare(original: Path, recalculated: Path) -> tuple[int, list[str]]:
                 got = _norm(calc_wb[ws.title][cell.coordinate].value)
                 where = f"{ws.title}!{cell.coordinate}"
                 if isinstance(got, str) and got.startswith(ERRORS):
-                    problems.append(f"{where}: {got}  formula {cell.value[:120]}")
+                    errors.append(f"{where}: {got}  formula {cell.value[:120]}")
                     continue
                 if isinstance(saved, (int, float)) and isinstance(got, (int, float)):
                     ok = math.isclose(float(saved), float(got), rel_tol=1e-9, abs_tol=1e-6)
                 else:
                     ok = str(saved) == str(got)
                 if not ok:
-                    problems.append(f"{where}: saved {saved!r} but formula gives {got!r}  formula {cell.value[:120]}")
-    return checked, problems
+                    mismatches.append(f"{where}: saved {saved!r}, formula gives {got!r}  formula {cell.value[:120]}")
+    return checked, errors, mismatches
 
 
 def main() -> int:
@@ -103,19 +109,23 @@ def main() -> int:
         print(__doc__)
         return 2
     src = Path(sys.argv[1]).resolve()
-    with tempfile.TemporaryDirectory(prefix="verify-xlsx-") as tmp:
+    soffice = find_soffice()
+    if not soffice:
+        print("LibreOffice (soffice) is not installed or not on PATH", file=sys.stderr)
+        return 2
+    with tempfile.TemporaryDirectory(prefix="recalc-xlsx-") as tmp:
         try:
-            recalculated = recalculate_copy(src, Path(tmp))
+            recalculated = recalculate_copy(src, Path(tmp), soffice)
         except (RuntimeError, subprocess.SubprocessError, OSError) as exc:
             print(f"Could not recalculate with LibreOffice: {exc}", file=sys.stderr)
             return 2
-        checked, problems = compare(src, recalculated)
-    if problems:
-        print(f"FAILED: {len(problems)} of {checked} formulas do not match their saved results:")
-        for p in problems[:50]:
-            print("  " + p)
-        if len(problems) > 50:
-            print(f"  ... and {len(problems) - 50} more")
+        checked, errors, mismatches = compare(src, recalculated)
+    for label, items in (("formula errors", errors), ("mismatches", mismatches)):
+        if items:
+            print(f"{len(items)} {label}:")
+            for line in items[:50]:
+                print("  " + line)
+    if errors or mismatches:
         return 1
     print(f"OK: all {checked} formulas recalculate to their saved results (LibreOffice).")
     return 0

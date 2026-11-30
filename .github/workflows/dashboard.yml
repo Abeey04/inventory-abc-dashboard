@@ -1,14 +1,14 @@
-name: Process data & deploy dashboard
+name: Recalculate workbook & deploy dashboard
 
-# Runs whenever anything is pushed to main (for example a new raw Excel file in
-# data/raw/), or manually from the Actions tab.
+# Runs whenever anything is pushed to main - an edited data/Inventory_Analysis.xlsx or a
+# new data/raw/inventory_raw.xlsx - or manually from the Actions tab.
 on:
   push:
     branches: [main]
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write   # to save a workbook rebuilt from a new raw file back to the repo
   pages: write
   id-token: write
 
@@ -27,17 +27,34 @@ jobs:
           python-version: "3.12"
           cache: pip
 
-      - name: Install dependencies
-        run: pip install -r requirements.txt
+      - name: Install Python packages and LibreOffice
+        run: |
+          pip install -r requirements.txt
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libreoffice-calc-nogui > /dev/null
 
-      - name: Process raw Excel data
+      # Imports the raw file if it changed, recalculates every formula in
+      # data/Inventory_Analysis.xlsx with LibreOffice and exports the results for the site.
+      - name: Recalculate the workbook formulas and export the dashboard data
         run: python pipeline/process.py
 
-      - name: Keep the processed workbook as a run artifact
+      - name: Save a rebuilt workbook to the repo
+        run: |
+          if [ -n "$(git status --porcelain data/)" ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
+            git add data/
+            git commit -m "Rebuild Inventory_Analysis.xlsx from the new raw data file"
+            git push
+          else
+            echo "Workbook unchanged - nothing to save."
+          fi
+
+      - name: Keep the workbook as a run artifact
         uses: actions/upload-artifact@v4
         with:
           name: Inventory_Analysis
-          path: site/data/Inventory_Analysis.xlsx
+          path: data/Inventory_Analysis.xlsx
 
       - uses: actions/configure-pages@v5
 
@@ -45,32 +62,8 @@ jobs:
         with:
           path: site
 
-  # Recalculates the workbook's Excel formulas with LibreOffice and checks that every
-  # formula gives the same result as the pipeline. The site only deploys if this passes.
-  verify-workbook:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v5
-
-      - uses: actions/setup-python@v6
-        with:
-          python-version: "3.12"
-          cache: pip
-
-      - name: Install dependencies
-        run: |
-          pip install -r requirements.txt
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq libreoffice-calc-nogui > /dev/null
-
-      - name: Process raw Excel data
-        run: python pipeline/process.py
-
-      - name: Verify every workbook formula with LibreOffice
-        run: python pipeline/verify_workbook.py site/data/Inventory_Analysis.xlsx
-
   deploy:
-    needs: [build, verify-workbook]
+    needs: build
     runs-on: ubuntu-latest
     environment:
       name: github-pages

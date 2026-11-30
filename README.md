@@ -1,14 +1,17 @@
 # Inventory Optimization & ABC Analysis Dashboard
 
-An automated inventory analytics project. Drop a raw Excel file in, and a Python pipeline cleans it, runs the
-ABC analysis and inventory calculations (EOQ, safety stock, reorder point, inventory status), builds a processed
-Excel workbook and publishes an interactive web dashboard on GitHub Pages.
+An automated inventory analytics project built around one Excel workbook. Its formulas run the ABC analysis
+and inventory calculations (EOQ, safety stock, reorder point, inventory status), and every number on the web
+dashboard is the result of one of those formulas.
 
 **Live dashboard:** https://abeey04.github.io/inventory-abc-dashboard/
 
 ```
-data/raw/inventory_raw.xlsx  ──►  pipeline/process.py  ──►  site/data/inventory.json  ──►  GitHub Pages dashboard
-        (you edit this)            (GitHub Actions)          site/data/Inventory_Analysis.xlsx  (download link)
+data/raw/inventory_raw.xlsx ──(import, only when it changes)──► data/Inventory_Analysis.xlsx  (master, ~2,500 formulas)
+                                                                         │
+                                         GitHub Actions: LibreOffice recalculates every formula
+                                                                         │
+                                         formula results ──► site/data/inventory.json ──► GitHub Pages dashboard
 ```
 
 ## The business problem
@@ -23,13 +26,22 @@ much cash that needs, average inventory days, and where cash is tied up in exces
 
 ## Updating the data (the automated part)
 
-1. Edit or replace `data/raw/inventory_raw.xlsx`. You can do this straight on github.com: open the
-   `data/raw` folder, click **Add file → Upload files**, upload the new file with the same name and commit.
-2. The **Process data & deploy dashboard** GitHub Action runs automatically. It recalculates everything and
-   redeploys the site, usually within a minute or two.
-3. If the file has a problem (for example a required column is missing), the Action fails and the live
-   dashboard keeps showing the last good data. Row-level problems (bad numbers, duplicate SKUs, odd SKU codes)
-   don't stop the run. They are listed in the dashboard's **Data quality checks** panel.
+There are two ways in. Either way, push the file (or upload it on github.com with **Add file → Upload files**)
+and the **Recalculate workbook & deploy dashboard** Action updates the site in a few minutes.
+
+**A. Edit the workbook.** Open `data/Inventory_Analysis.xlsx` in Excel, change any blue cell on the **Raw Data**
+sheet (a stock level, a cost, a SKU) or a yellow cell on **Settings** (a threshold), save and push. The Action
+recalculates every formula with LibreOffice and the dashboard shows the new results.
+
+**B. Replace the raw file.** Put a new export at `data/raw/inventory_raw.xlsx` and push. Because the file changed,
+the pipeline validates it and builds a fresh workbook from it, then the Action commits that workbook back to the
+repo (`git pull` afterwards). Use this to add or remove products. A new raw file replaces the workbook, so
+edits made with option A are overwritten; `data/raw/last_import.json` records which raw file was last imported.
+
+If something is wrong (a required column is missing from the raw file, or a formula gives an Excel error such
+as `#REF!`), the Action fails and the live dashboard keeps showing the last good data. Row-level problems
+(duplicate SKUs, odd SKU codes, invalid costs) don't stop the run; the workbook's Data Check formulas flag them
+and the dashboard lists them under **Data quality checks**.
 
 ### Raw file format
 
@@ -69,8 +81,9 @@ Any other columns, including pre-calculated ones, are ignored. All metrics are r
 | Status | **Reorder now** if stock ≤ ROP, **Watch** if ≤ ROP + 25%, **Overstock** if > 90 days of cover, else **Healthy** |
 | Suggested order qty | ROP + EOQ − current stock (for "Reorder now" items) |
 
-The thresholds live in [`config.json`](config.json): working days, ABC cut-offs, default safety days, watch
-buffer and overstock days.
+The thresholds live on the workbook's **Settings** sheet: working days, ABC cut-offs, watch buffer and overstock
+days. Change them there. [`config.json`](config.json) holds only the starting values used when a new raw file is
+imported, plus the default safety days for raw files without that column.
 
 ## Outputs
 
@@ -101,8 +114,10 @@ Thresholds are named cells on the Settings sheet (`WorkingDays`, `CutoffA`, `Cut
 Only standard functions are used, so the file works in any Excel version, LibreOffice and Google Sheets.
 
 Each formula is saved together with its current result, so the numbers show even in Excel's Protected View.
-On every push, the **verify-workbook** job recalculates the whole workbook with LibreOffice and checks that every
-formula gives exactly the saved result. The site only deploys if that check passes.
+On every push the Action recalculates the whole workbook from scratch with LibreOffice, so the website always
+shows what the formulas compute, even if a file was saved without fresh results. When the workbook was just
+built from a raw file, every formula must also match the pipeline's own Python calculation exactly, which
+guards against formula mistakes.
 
 ## Run locally
 
@@ -134,12 +149,15 @@ sheet had a few errors:
 
 ```
 config.json                  settings (thresholds, input file)
-data/raw/inventory_raw.xlsx  raw input - replace this to update the dashboard
+data/raw/inventory_raw.xlsx  raw input - replace this to re-import products
 pipeline/ingest.py           read + validate the Excel file (header matching, cleaning)
-pipeline/metrics.py          ABC analysis, EOQ, safety stock, ROP, status, recommendations
-pipeline/excel_report.py     processed Excel workbook (live formulas + saved results)
-pipeline/process.py          runs the steps above and writes site/data/
-pipeline/verify_workbook.py  recalculates the workbook with LibreOffice and checks every formula
+pipeline/metrics.py          Python version of the formulas (fills in the saved results)
+data/Inventory_Analysis.xlsx master workbook - edit the blue cells to update the dashboard
+data/raw/last_import.json    which raw file the workbook was last built from
+pipeline/excel_report.py     builds the formula workbook from imported raw data
+pipeline/recalc.py           recalculates the workbook with LibreOffice and checks every formula
+pipeline/workbook_data.py    reads the formula results into site/data/inventory.json
+pipeline/process.py          runs the steps above
 site/                        static dashboard (HTML/CSS/JS + Chart.js)
 .github/workflows/           GitHub Action: process data and deploy to Pages
 ```

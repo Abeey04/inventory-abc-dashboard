@@ -97,7 +97,7 @@
 
         <section class="card">
           <h2>Recommendations</h2>
-          <p class="desc">Generated from the full dataset (not affected by filters)</p>
+          <p class="desc">From the Recommendations sheet formulas (whole dataset, not affected by filters)</p>
           <ul class="recs" id="recs"></ul>
         </section>
 
@@ -109,13 +109,13 @@
 
         <section class="card">
           <h2>Data quality checks</h2>
-          <p class="desc">Found while processing the raw Excel file</p>
+          <p class="desc">From the workbook&rsquo;s Data Check formulas and the last raw-data import</p>
           <ul class="issues" id="issues"></ul>
         </section>
 
         <section class="card method">
           <h2>How the numbers are calculated</h2>
-          <p class="desc">All metrics are recalculated from the raw input columns on every update</p>
+          <p class="desc">Every number on this page is the result of an Excel formula in Inventory_Analysis.xlsx</p>
           <dl id="method"></dl>
         </section>
       </div>
@@ -124,7 +124,7 @@
 
   <footer>
     <div class="wrap">
-      Built automatically: raw Excel → Python pipeline → this dashboard, via GitHub Actions on every push.
+      Built automatically on every push: the formulas in Inventory_Analysis.xlsx are recalculated and their results feed this dashboard.
       Unit costs, demand, stock and order figures are modeled for analysis; product names and MRPs are as published. Not affiliated with any manufacturer.
     </div>
   </footer>

@@ -580,7 +580,7 @@ function renderStatic() {
   const m = DATA.meta;
   const dt = new Date(m.generated_at.replace(" UTC", "Z").replace(" ", "T"));
   const when = isNaN(dt) ? m.generated_at : dt.toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" });
-  $("meta").textContent = `Source: ${m.source_file} · Updated ${when} · ${DATA.items.length} SKUs`;
+  $("meta").textContent = `Source: ${m.source_file} (Excel formulas) · Updated ${when} · ${DATA.items.length} SKUs`;
 
   const recs = $("recs");
   recs.replaceChildren();
@@ -609,6 +609,8 @@ function renderStatic() {
 
   const s = m.settings;
   const rows = [
+    ["Source", `Formulas in ${m.source_file}${m.raw_file ? `; raw data imported from ${m.raw_file} on ${m.raw_imported_at}` : ""}`],
+    ["Calculated by", m.calculated_by || "Excel formulas"],
     ["Annual consumption value", "Annual demand × unit cost"],
     ["ABC class", `Sort by consumption value; A ≤ ${pct(s.abc_thresholds.A)} cumulative, B ≤ ${pct(s.abc_thresholds.B)}, C = rest`],
     ["Daily demand", `Annual demand ÷ ${s.working_days_per_year} working days`],

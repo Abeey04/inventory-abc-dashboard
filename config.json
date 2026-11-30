@@ -1,10 +1,11 @@
 {
   "input_file": "data/raw/inventory_raw.xlsx",
+  "workbook_file": "data/Inventory_Analysis.xlsx",
   "output_dir": "site/data",
   "currency_symbol": "₹",
   "working_days_per_year": 300,
   "abc_thresholds": {
-    "A": 0.80,
+    "A": 0.8,
     "B": 0.95
   },
   "default_safety_days": 3,
